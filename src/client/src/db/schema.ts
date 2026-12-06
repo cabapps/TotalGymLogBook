@@ -229,9 +229,8 @@ export interface SettingsRecord extends SyncFields {
    */
   equipmentVersion?: number;
   /**
-   * Preferred rep-counting source, keyed by exercise id. Per-exercise and not global, because
-   * motion counting works for chest press and not at all for standing cable work -- one global
-   * setting would feel broken half the time (docs/adr/0006).
+   * Preferred rep-counting source, keyed by exercise id (docs/adr/0006). Older logbooks may
+   * hold 'motion', a source that no longer exists; it is ignored rather than migrated.
    */
   repAssist?: Record<string, string>;
 }

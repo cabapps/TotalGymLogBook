@@ -18,7 +18,6 @@
  */
 
 import { RepCounter, type RepSource } from '../reps/counter.js';
-import { MotionRepSource } from '../reps/motion.js';
 import { VoiceRepSource } from '../reps/voice.js';
 import * as db from '../db/repository.js';
 
@@ -36,7 +35,12 @@ interface WakeLockLike {
   request(type: 'screen'): Promise<WakeLockSentinelLike>;
 }
 
-export type AssistMode = 'off' | 'voice' | 'motion';
+/**
+ * 'motion' (phone on the glideboard) was removed: the accelerometer could not be calibrated well
+ * enough to trust across bodies and positions (docs/adr/0006). Stored preferences may still say
+ * 'motion'; they are simply never available, so they are ignored.
+ */
+export type AssistMode = 'off' | 'voice';
 
 import { ios } from './theme.js';
 
@@ -71,7 +75,6 @@ export class RepAssist extends HTMLElement {
   #root: ShadowRoot;
   #sources = new Map<AssistMode, RepSource>([
     ['voice', new VoiceRepSource()],
-    ['motion', new MotionRepSource()],
   ]);
   #availability = new Map<AssistMode, boolean>();
   #preferences: Record<string, string> = {};
@@ -116,8 +119,7 @@ export class RepAssist extends HTMLElement {
   /**
    * Follows the exercise selector. Switching exercises mid-workout switches to whatever source
    * that exercise was last counted with -- which is the point of storing the preference per
-   * exercise rather than globally (docs/adr/0006): the phone belongs on the board for a chest
-   * press and nowhere near it for a standing cable row.
+   * exercise rather than globally (docs/adr/0006).
    *
    * Only switches while assist is already running. Starting a source needs a user gesture, and
    * changing a dropdown is not consent to switch the microphone on.
@@ -150,13 +152,8 @@ export class RepAssist extends HTMLElement {
   }
 
   /**
-   * The set is done. Both sources stop.
-   *
-   * Motion used to keep running through the rest period, on the theory that an accelerometer
-   * costs nothing while idle. It does not: a phone that keeps counting while you walk to the
-   * kitchen adds reps to the next set before it starts, and the trainee cannot see it happening
-   * because they are not looking at the phone. Whatever the battery argument, a counter that
-   * counts walking is worse than one that needs a tap.
+   * The set is done. Whatever source is running stops: a hot microphone through the rest
+   * period hears a conversation it has no business hearing.
    */
   async finishSet(): Promise<void> {
     if (this.#mode === 'off') {
@@ -164,14 +161,8 @@ export class RepAssist extends HTMLElement {
       return;
     }
 
-    const wasVoice = this.#mode === 'voice';
     await this.#stop();
-    this.#say(
-      wasVoice
-        ? 'Stopped listening. Tap to count the next set.'
-        : 'Stopped counting. Tap to count the next set.',
-      'idle',
-    );
+    this.#say('Stopped listening. Tap to count the next set.', 'idle');
     this.#render();
   }
 
@@ -260,7 +251,7 @@ export class RepAssist extends HTMLElement {
     // starting at 10 means the first nine numbers the trainee says are below the running total
     // and get discarded as going backwards.
     this.#counter.reset();
-    this.#say(mode === 'voice' ? 'Listening — count out loud.' : 'Watching for movement.', 'live');
+    this.#say('Listening — count out loud.', 'live');
 
     // The field goes back to zero with the counter. Leaving the last set's number in it while a
     // source counts up from zero means the two disagree from the first rep, and the trainee has

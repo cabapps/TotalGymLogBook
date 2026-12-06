@@ -1,9 +1,9 @@
 /**
  * Counting reps by saying the numbers out loud.
  *
- * The case this exists for is the one where motion counting cannot work: standing cable work,
- * or anyone who does not want a phone riding the glideboard where they cannot see it
- * (docs/adr/0006 rejects motion as the headline feature for exactly that reason).
+ * The only automatic source: it works for every movement, standing cable work included, and
+ * the phone can stay wherever the trainee can see it. (A phone-on-the-glideboard accelerometer
+ * source existed and was removed -- see docs/adr/0006.)
  *
  * On-device recognition is used where the browser offers it, and the network service otherwise.
  * iOS Safari has shipped webkitSpeechRecognition for years, which matters more than the newer

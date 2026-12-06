@@ -607,8 +607,7 @@ export class SetLogger extends HTMLElement {
 
       // Finishing a set ends the count. Voice also stops LISTENING here: a hot microphone
       // through the rest period is the wrong default for something that has no reason to hear
-      // anything until the next set starts. Motion keeps running -- the sensor costs the
-      // trainee nothing and re-arming it every set is pure friction.
+      // anything until the next set starts.
       await this.#assist.finishSet();
 
       this.dispatchEvent(

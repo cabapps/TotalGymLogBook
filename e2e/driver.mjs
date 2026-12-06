@@ -801,16 +801,12 @@ async function main() {
   await safariPage.screenshot({ path: join(SHOTS, '08-no-idle-callback.png'), fullPage: true });
   await safariCtx.close();
 
-  // ---- Rep assist: motion counting, end to end ----
+  // ---- Phone-sized context ----
   //
-  // The detector's arithmetic is covered by unit tests against synthetic waveforms. What only a
-  // browser can check is the chain around it: permission gate, devicemotion listener, counter
-  // guards, the custom event, and the reps field actually moving.
-  //
-  // Needs a touch-capable context. Motion assist deliberately hides itself on desktop, where
-  // DeviceMotionEvent is defined but never fires -- offering a mode that silently does nothing
-  // is worse than not offering it.
-  console.log('\nRep assist (motion):');
+  // Touch-capable, because rep assist and the equipment and per-limb flows below are phone
+  // features. The accelerometer ("phone on the board") source was removed -- it could not be
+  // calibrated well enough to trust -- so the only automatic source offered is voice.
+  console.log('\nRep assist (phone):');
   const phoneCtx = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -826,94 +822,10 @@ async function main() {
   await phone.click('#start');
   await phone.waitForSelector('tg-set-logger #log', { timeout: 30_000 });
 
-  const motionButton = phone.locator('tg-rep-assist #mode-motion');
-  const voiceButton = phone.locator('tg-rep-assist #mode-voice');
-  check('offers motion counting on a touch device', (await motionButton.count()) === 1);
-  check('offers voice counting where recognition exists', (await voiceButton.count()) === 1);
-
-  await motionButton.click();
-  const armed = await phone.locator('tg-rep-assist #mode-motion').getAttribute('aria-pressed');
-  check('motion assist arms on tap', armed === 'true');
-
-  // Four reps of a clean glideboard waveform, dispatched in real time. Real time matters: the
-  // plausibility filter is a wall-clock refractory period, so replaying the trace instantly
-  // would be correctly rejected as impossibly fast.
-  const REPS = 4;
-  await phone.evaluate(
-    async ({ cycles, periodMs }) => {
-      const step = 1000 / 60;
-      const total = cycles * periodMs;
-      const startedAt = performance.now();
-
-      await new Promise((resolve) => {
-        const id = setInterval(() => {
-          const t = performance.now() - startedAt;
-          if (t >= total) {
-            clearInterval(id);
-            resolve();
-            return;
-          }
-          const motion = 2.5 * Math.sin((2 * Math.PI * t) / periodMs);
-          window.dispatchEvent(
-            new DeviceMotionEvent('devicemotion', {
-              accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 + motion },
-              interval: step,
-            }),
-          );
-        }, step);
-      });
-    },
-    { cycles: REPS, periodMs: 1600 },
-  );
-
-  const counted = Number(await phone.locator('tg-set-logger #reps').inputValue());
-  check('counts reps from the accelerometer', counted >= REPS - 1 && counted <= REPS, `${counted} reps`);
-
-  const assistStatus = await phone.locator('tg-rep-assist #status').innerText();
-  check('shows the running count', /Counted/.test(assistStatus), assistStatus.trim());
-
-  await phone.screenshot({ path: join(SHOTS, '09-rep-assist.png'), fullPage: true });
-
-  // Rule 3: the stepper stays live while a source runs, so a miscount is always one tap from
-  // being right.
-  await phone.locator('tg-set-logger #plus').click();
-  const corrected = Number(await phone.locator('tg-set-logger #reps').inputValue());
-  check('manual correction still works while counting', corrected === counted + 1, `${corrected} reps`);
-
-  // ...and the counter re-anchors to it, rather than fighting the trainee back down.
-  await phone.evaluate(() => {
-    window.dispatchEvent(
-      new DeviceMotionEvent('devicemotion', {
-        accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 },
-        interval: 16,
-      }),
-    );
-  });
-  const afterCorrection = Number(await phone.locator('tg-set-logger #reps').inputValue());
-  check('correction is not overwritten', afterCorrection === corrected, `${afterCorrection} reps`);
-
-  const rowsBefore = await phone.locator('tg-session-list li').count();
-  await phone.locator('tg-set-logger #log').click();
-  await waitForMoreOn(phone, phone.locator('tg-session-list li'), rowsBefore);
-  const loggedReps = await phone.locator('tg-session-list .reps').first().innerText();
-  check('the counted set logs with the counted reps', loggedReps === String(corrected), loggedReps);
-
-  // Motion stops when the set is logged, exactly like voice. It used to keep running on the
-  // theory that an idle accelerometer costs nothing -- but it does: a phone that keeps counting
-  // while the trainee walks away adds reps to the next set before it starts, and they cannot see
-  // it happening because they are not looking at the phone.
-  const motionStatus = await waitForTextOn(
-    phone,
-    phone.locator('tg-rep-assist #status'),
-    /Stopped counting/,
-  );
-  check('motion stops when the set is logged', /Stopped counting/.test(motionStatus),
-    motionStatus.trim());
-
-  const stopped = await phone.locator('tg-rep-assist #stop').count();
-  check('and the Stop button goes with it', stopped === 0);
-
-  check('no page errors during rep assist', phoneErrors.length === 0, phoneErrors.slice(0, 2).join(' | '));
+  check('no longer offers motion counting', (await phone.locator('tg-rep-assist #mode-motion').count()) === 0);
+  check('offers voice counting where recognition exists',
+    (await phone.locator('tg-rep-assist #mode-voice').count()) === 1);
+  check('no page errors on the phone', phoneErrors.length === 0, phoneErrors.slice(0, 2).join(' | '));
 
   // ---- One limb at a time ----
   //
@@ -956,8 +868,16 @@ async function main() {
 
   // Volume is per side: one set of a single-leg squat is half a set of quads, because the
   // headline figure is what EACH leg got.
-  const perSide = await phone.locator('tg-session-list #session-muscles').innerText();
-  check('one-limb work counts per side, not pooled', perSide.length > 0, perSide.trim());
+  // So one side alone is half a set (under the line's one-set floor), and the second side makes
+  // it one. Pooled counting would say two.
+  await phone.locator('tg-set-logger #plus').click();
+  await phone.locator('tg-set-logger #log').click();
+  const perSide = await waitForTextOn(
+    phone,
+    phone.locator('tg-session-list #session-muscles'),
+    /quadriceps 1(?![.\d])/i,
+  );
+  check('one-limb work counts per side, not pooled', /quadriceps 1(?![.\d])/i.test(perSide), perSide.trim());
 
   await phone.locator('tg-set-logger #exercise').selectOption({ value: 'chest-press' });
 
@@ -1138,13 +1058,31 @@ async function main() {
   const afterWild = Number(await voice.locator('tg-set-logger #reps').inputValue());
   check('ignores a wildly wrong number', afterWild === heard, `${afterWild} reps`);
 
+  const voiceStatusLive = await voice.locator('tg-rep-assist #status').innerText();
+  check('shows the running count', /Counted/.test(voiceStatusLive), voiceStatusLive.trim());
+
+  // docs/adr/0006 rule 3: the stepper stays live while a source runs, so a miscount is always
+  // one tap from being right...
+  await voice.locator('tg-set-logger #plus').click();
+  const corrected = Number(await voice.locator('tg-set-logger #reps').inputValue());
+  check('manual correction still works while counting', corrected === heard + 1, `${corrected} reps`);
+
+  // ...and the counter re-anchors to it, rather than a late "four" dragging the trainee back.
+  await voice.evaluate(() => window.__recognition.say('four'));
+  const afterCorrection = Number(await voice.locator('tg-set-logger #reps').inputValue());
+  check('correction is not overwritten', afterCorrection === corrected, `${afterCorrection} reps`);
+
   await voice.locator('tg-set-logger #log').click();
   await voice.waitForSelector('tg-session-list li', { timeout: 10_000 });
 
+  const loggedReps = await voice.locator('tg-session-list .reps').first().innerText();
+  check('the counted set logs with the counted reps', loggedReps === String(corrected), loggedReps);
+
   check('logging a set releases the microphone',
     await voice.evaluate(() => window.__listening === false));
-  const voiceStatus = await voice.locator('tg-rep-assist #status').innerText();
+  const voiceStatus = await waitForTextOn(voice, voice.locator('tg-rep-assist #status'), /stopped listening/i);
   check('and says so', /stopped listening/i.test(voiceStatus), voiceStatus.trim());
+  check('and the Stop button goes with it', (await voice.locator('tg-rep-assist #stop').count()) === 0);
 
   await voice.screenshot({ path: join(SHOTS, '12-voice.png'), fullPage: true });
   check('no page errors during voice assist', voiceErrors.length === 0, voiceErrors.slice(0, 2).join(' | '));
