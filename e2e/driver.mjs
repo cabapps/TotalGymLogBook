@@ -126,6 +126,9 @@ async function main() {
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(`PAGEERROR: ${e.message}`));
+  // "Failed to load resource" names no URL, which makes a failure in CI undiagnosable. Record
+  // the request itself alongside it.
+  page.on('response', (r) => r.status() >= 400 && errors.push(`HTTP ${r.status()} ${r.url()}`));
 
   /**
    * Polls a locator's text until it matches. Several panels refresh asynchronously off a
@@ -1188,7 +1191,7 @@ async function main() {
   await voiceCtx.close();
 
   console.log('\nConsole:');
-  check('no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  check('no console errors', errors.length === 0, errors.slice(0, 6).join(' | '));
 
   await browser.close();
   if (server && !KEEP) server.kill('SIGTERM');
