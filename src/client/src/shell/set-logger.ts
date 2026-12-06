@@ -271,12 +271,31 @@ export class SetLogger extends HTMLElement {
     const select = this.#root.getElementById('exercise') as HTMLSelectElement | null;
     if (select && select.querySelector(`option[value="${exerciseId}"]`)) {
       select.value = exerciseId;
-      this.#update();
+      this.#exerciseChanged();
     } else {
+      // Filtered out of the dropdown, so the option list itself has to be rebuilt. The render
+      // draws the side control from state, so pick the side first.
+      this.#suggestSide();
       this.#render();
     }
+  }
 
-    void this.#assist.setExercise(exerciseId);
+  /**
+   * Everything that follows the movement, whichever way it was chosen -- the dropdown or a row
+   * in the plan.
+   *
+   * One path on purpose. Picking from the plan used to update only the load readout, so a
+   * one-limb movement chosen there showed no side control, and its first set was logged against
+   * whatever side the previous movement had left in state -- a side the trainee never saw, let
+   * alone chose.
+   */
+  #exerciseChanged(): void {
+    void this.#assist.setExercise(this.#state.exerciseId);
+    // The side control belongs to the movement, so switching movements redraws it -- and picks
+    // up wherever the trainee left that movement's two sides.
+    this.#suggestSide();
+    this.#renderSideControl();
+    this.#update();
   }
 
   /**
@@ -523,12 +542,7 @@ export class SetLogger extends HTMLElement {
 
     on('exercise', 'change', () => {
       s.exerciseId = (this.#root.getElementById('exercise') as HTMLSelectElement).value;
-      void this.#assist.setExercise(s.exerciseId);
-      // The side control belongs to the movement, so switching movements redraws it -- and picks
-      // up wherever the trainee left that movement's two sides.
-      this.#suggestSide();
-      this.#renderSideControl();
-      this.#update();
+      this.#exerciseChanged();
     });
 
     on('other', 'click', () => {

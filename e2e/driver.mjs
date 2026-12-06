@@ -908,6 +908,37 @@ async function main() {
   );
   check('one-limb work counts per side, not pooled', /quadriceps 1(?![.\d])/i.test(perSide), perSide.trim());
 
+  // The same control has to appear when the movement is chosen from the PLAN, which is the only
+  // way to choose one while following a program. It used to appear only on a dropdown change,
+  // so a one-limb movement tapped in the plan showed no side control and its first set went in
+  // against a side the trainee never saw.
+  await phone.locator('tg-program-panel button', { hasText: 'Use Gentle Full Body' }).click();
+  await phone.waitForSelector('tg-program-panel #plan', { timeout: 10_000 });
+  await phone.locator('tg-program-panel #plan button.name', { hasText: 'Toe Press' }).click();
+  check('no side control on a two-limb movement from the plan',
+    (await phone.locator('tg-set-logger .sides').count()) === 0);
+
+  await phone.locator('tg-program-panel #plan button.name', { hasText: 'Hip Abduction' }).click();
+  const sidesFromPlan = await phone.locator('tg-set-logger .sides').isVisible().catch(() => false);
+  check('a one-limb movement picked from the plan asks which side', sidesFromPlan);
+
+  const planSide = await phone.locator('tg-set-logger #side-left').getAttribute('aria-pressed').catch(() => null);
+  check('and starts on the side that is behind', planSide === 'true');
+
+  await phone.locator('tg-set-logger #plus').click();
+  await phone.locator('tg-set-logger #log').click();
+  const planLogged = await waitForTextOn(
+    phone,
+    phone.locator('tg-session-list li', { hasText: 'Hip Abduction' }).first(),
+    /left/i,
+  );
+  check('its first set is logged against that side', /left/i.test(planLogged), planLogged.replace(/\s+/g, ' ').trim());
+
+  // Back to freestyle, so the dropdown is there for everything below.
+  await phone.locator('tg-program-panel #change').click();
+  await phone.locator('tg-program-panel #freestyle').click();
+  await phone.locator('tg-set-logger #exercise').waitFor({ state: 'visible', timeout: 10_000 });
+
   await phone.locator('tg-set-logger #exercise').selectOption({ value: 'chest-press' });
 
   // ---- Equipment ----
