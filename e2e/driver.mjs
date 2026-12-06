@@ -507,6 +507,23 @@ async function main() {
   const picked = await page.locator('tg-set-logger #exercise').inputValue();
   check('tapping the plan selects that exercise', picked === 'shoulder-press', picked);
 
+  // The row you are on is bold, and only that one: it follows the logger's selection, whether
+  // that came from the plan or from the dropdown.
+  const currentRows = async () => page.locator('tg-program-panel #plan li.current').evaluateAll(
+    (rows) => rows.map((row) => row.dataset.exercise),
+  );
+  const boldAfterTap = await currentRows();
+  check('bolds the exercise you are on', boldAfterTap.length === 1 && boldAfterTap[0] === 'shoulder-press',
+    boldAfterTap.join(', '));
+  const weight = await page.locator('tg-program-panel #pick-1').evaluate((el) => getComputedStyle(el).fontWeight);
+  check('and it is actually bold', Number(weight) >= 700, `font-weight ${weight}`);
+
+  await page.selectOption('tg-set-logger #exercise', { value: 'chest-press' });
+  const boldAfterSelect = await currentRows();
+  check('the bold row follows the dropdown', boldAfterSelect.length === 1 && boldAfterSelect[0] === 'chest-press',
+    boldAfterSelect.join(', '));
+  await page.locator('tg-program-panel #pick-1').click();
+
   await page.locator('tg-set-logger #log').click();
 
   const afterLog = await waitForText(

@@ -38,6 +38,7 @@ import type { PlannedExercise, ProgramRecord, ProgramSession } from '../db/schem
 import type { ProgramEmphasis, TrainingAim } from '../emphasis.js';
 
 import { toIsoDate } from '../db/schema.js';
+import { getFocus, onFocusChange } from '../focus.js';
 
 import { ios } from './theme.js';
 
@@ -64,7 +65,9 @@ styles.replaceSync(`
   }
   li:first-child { border-top: 0; }
   li.done .name { color: var(--muted); text-decoration: line-through; }
-  li.next .name { font-weight: 600; }
+  /* The movement the trainee is on: whatever the set logger has selected, or, when that is not
+     in this session, the one the plan says is next. One row only, so it reads as "you are here". */
+  li.current .name { font-weight: 700; }
   .tick { width: 1.1rem; flex: 0 0 1.1rem; text-align: center; color: var(--faint); }
   li.done .tick { color: var(--system-green); }
   .name { flex: 1; text-align: left; font: inherit; background: none; border: 0;
@@ -105,11 +108,24 @@ export class ProgramPanel extends HTMLElement {
   /** How far the trainee has browsed from the session the rotation says is next. */
   #offset = 0;
   #emphasis: ProgramEmphasis = 'lengthened';
+  #unsubscribeFocus: (() => void) | undefined;
 
   constructor() {
     super();
     this.#root = this.attachShadow({ mode: 'open' });
     this.#root.adoptedStyleSheets = [ios, styles];
+  }
+
+  connectedCallback(): void {
+    // Follows the set logger's selection. Classes are toggled in place rather than re-rendering:
+    // the selection changes on every tap of a planned row, and a rebuild would also throw away
+    // the template picker if it happened to be open.
+    this.#unsubscribeFocus ??= onFocusChange(() => this.#markCurrent());
+  }
+
+  disconnectedCallback(): void {
+    this.#unsubscribeFocus?.();
+    this.#unsubscribeFocus = undefined;
   }
 
   configure(opts: {
@@ -243,7 +259,6 @@ export class ProgramPanel extends HTMLElement {
     }
 
     const done = this.#progress.filter((p) => p.done).length;
-    const upNext = nextExercise(this.#progress);
     const position = this.#session ? sessionPosition(this.#program, this.#session.id) : 0;
 
     const rest = restSecondsFor(this.#aim);
@@ -279,7 +294,7 @@ export class ProgramPanel extends HTMLElement {
 
         ${
           this.#session
-            ? `<ol id="plan">${this.#progress.map((p) => this.#renderItem(p, upNext)).join('')}</ol>`
+            ? `<ol id="plan">${this.#progress.map((p) => this.#renderItem(p)).join('')}</ol>`
             : '<p>This program has no sessions yet.</p>'
         }
 
@@ -324,12 +339,35 @@ export class ProgramPanel extends HTMLElement {
       this.#picking = true;
       this.#render();
     });
+
+    this.#markCurrent();
   }
 
-  #renderItem(item: PlannedProgress, upNext: { exerciseId: string } | undefined): string {
+  /**
+   * Bolds the row the trainee is on. The logger's selection wins, because that is what they are
+   * actually about to do; the plan's "up next" is only the fallback when they have picked
+   * something this session does not include.
+   */
+  #markCurrent(): void {
+    const rows = [...this.#root.querySelectorAll<HTMLLIElement>('li[data-exercise]')];
+    if (rows.length === 0) return;
+
+    const focused = getFocus().exerciseId;
+    const current = rows.some((row) => row.dataset.exercise === focused)
+      ? focused
+      : nextExercise(this.#progress)?.exerciseId;
+
+    for (const row of rows) {
+      const on = row.dataset.exercise === current;
+      row.classList.toggle('current', on);
+      if (on) row.setAttribute('aria-current', 'step');
+      else row.removeAttribute('aria-current');
+    }
+  }
+
+  #renderItem(item: PlannedProgress): string {
     const index = this.#progress.indexOf(item);
     const exercise = this.#catalog!.tryGet(item.planned.exerciseId);
-    const isNext = upNext?.exerciseId === item.planned.exerciseId;
 
     // A planned movement the catalog no longer has -- an exercise the trainee deleted, or a
     // template referencing something removed. Say so rather than rendering a blank row.
@@ -341,7 +379,8 @@ export class ProgramPanel extends HTMLElement {
     const paired = partner !== undefined && partner < index;
 
     return `
-      <li class="${item.done ? 'done' : ''} ${isNext ? 'next' : ''} ${paired ? 'paired' : ''}">
+      <li class="${item.done ? 'done' : ''} ${paired ? 'paired' : ''}"
+          data-exercise="${item.planned.exerciseId}">
         <span class="tick">${item.done ? '&check;' : paired ? '&#8645;' : '&middot;'}</span>
         <button class="name" id="pick-${index}">${name}</button>
         <span class="sets">${item.logged}/${item.planned.sets}</span>
