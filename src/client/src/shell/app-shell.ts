@@ -105,7 +105,8 @@ const DEFAULT_REST_SECONDS = 90;
  * Settings exists because equipment and custom movements are configured once and then never
  * again, and they were sitting between the trainee and the Finish button. The coach moved with
  * them: it already carries its own Coach/Program/History control, so it was a second row of
- * navigation buried halfway down a scrolling page.
+ * navigation buried halfway down a scrolling page. The next-set recommendation did not: it is
+ * what the trainee needs before loading the rail, so it stays under the set logger.
  */
 const TABS: readonly (Tab & { title: string })[] = [
   { id: 'workout', label: 'Workout', title: 'Log a set' },
@@ -550,6 +551,11 @@ export class AppShell extends HTMLElement {
         <tg-program-panel id="program"></tg-program-panel>
         <tg-program-editor id="builder"></tg-program-editor>
         <tg-set-logger id="logger"></tg-set-logger>
+
+        <!-- Blazor's #next-set-root is projected here (see index.html): what the next set should
+             be, right under the control that logs it. -->
+        <slot name="next-set"></slot>
+
         <tg-session-list id="list"></tg-session-list>
 
         <button class="ghost" id="finish">Finish workout</button>
@@ -595,7 +601,13 @@ export class AppShell extends HTMLElement {
       levelCount: this.#profile!.levelCount,
     });
 
-    // Tapping a planned movement selects it. The plan drives the picker; it never replaces it.
+    // Following a program, the plan IS the picker and the logger's dropdown steps aside; it
+    // comes back for freestyle, and behind "Other exercise" for a day off the plan.
+    program.addEventListener('program-state', (event) => {
+      logger.setFollowingProgram((event as CustomEvent<{ following: boolean }>).detail.following);
+    });
+
+    // Tapping a planned movement selects it.
     program.addEventListener('plan-exercise-picked', (event) => {
       const { exerciseId } = (event as CustomEvent<{ exerciseId: string }>).detail;
       logger.selectExercise(exerciseId);

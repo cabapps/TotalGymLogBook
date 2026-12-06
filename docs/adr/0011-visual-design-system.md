@@ -72,8 +72,13 @@ between the trainee and the Finish button on the one screen that has to stay fas
 
 The derived tier moved with them, into a **Coach** tab. It already carried its own
 Coach/Program/History control, so inline it was a second row of navigation halfway down a
-scrolling page. The cost is real and worth stating: the next-set recommendation is a tap away
-from the logging screen instead of under it.
+scrolling page.
+
+The next-set recommendation did not stay with it. A tap away from the logging screen proved
+worse in use than it looked in a screenshot: it is what the trainee needs before loading the
+rail, so it is a second Blazor root component (`NextSet.razor` on `#next-set-root`) slotted into
+the Workout pane directly under the set logger. The Coach tab keeps the week, the program and
+the history.
 
 **Panes are hidden, never rebuilt.** The set logger holds a rep count that is not in IndexedDB
 until Log set is tapped, so re-rendering to change tabs would throw away the set the trainee is

@@ -12,6 +12,9 @@ var builder = WebAssemblyHostBuilder.CreateDefault(args);
 // the web-component shell owns everything outside it and is already interactive by the time
 // this runs. Mounting on #app would blow the shell away.
 builder.RootComponents.Add<App>("#blazor-root");
+// The next-set recommendation is a second root, because it lives on the Workout tab while the
+// routed views live on the Coach tab -- one mount point cannot be slotted into two panes.
+builder.RootComponents.Add<NextSet>("#next-set-root");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
 builder.Services.AddScoped(sp =>

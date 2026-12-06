@@ -194,6 +194,12 @@
               slot (onboarding, resume) it simply is not rendered.
             -->
             <div id="blazor-root" slot="derived"></div>
+
+            <!--
+              The next-set recommendation, a second Blazor root (see Program.cs) slotted into
+              the workout pane directly under the set logger. Same light-DOM rules as above.
+            -->
+            <div id="next-set-root" slot="next-set"></div>
         </tg-app-shell>
     </div>
 
@@ -219,22 +225,46 @@
         // is progressive enhancement over an already-usable app.
         const root = document.getElementById('blazor-root');
 
+        const nextSetRoot = document.getElementById('next-set-root');
+
         // A boot failure here is invisible: the shell keeps working, so the app looks fine and
-        // the coach simply never appears. There is no console on a phone, so say it on the page.
+        // the coach simply never appears. There is no console on a phone, so say it on the page --
+        // in BOTH mount points, because the Workout tab's "next set" goes blank too, and that is
+        // where the trainee looks first.
+        let started = false;
         const reportBootFailure = (detail) => {
-            if (root.childElementCount > 0) return;
-            root.innerHTML =
-                '<p style="color:var(--muted);font-size:.75rem;margin:1.5rem 0 0;' +
-                'border-top:1px solid var(--border);padding-top:1rem">' +
-                'The coach could not load on this browser. Logging still works and your data is safe.' +
-                '<br><span style="font-size:.7rem;opacity:.8"></span></p>';
-            root.querySelector('span').textContent = String(detail).slice(0, 300);
+            if (started) return;
+            for (const host of [root, nextSetRoot]) {
+                if (!host || host.querySelector('.boot-failure')) continue;
+                host.innerHTML =
+                    '<p class="boot-failure" style="color:var(--muted);font-size:.75rem;' +
+                    'margin:1.5rem 0 0;border-top:1px solid var(--border);padding-top:1rem">' +
+                    'The coach could not load on this browser. Logging still works and your data is safe.' +
+                    '<br><span style="font-size:.7rem;opacity:.8"></span></p>';
+                host.querySelector('span').textContent = String(detail).slice(0, 300);
+            }
         };
+
+        // Blazor.start() does NOT reject when the runtime fails to load. Inside the framework it
+        // is `new Promise(async (resolve, reject) => ...)`: the failure throws inside the async
+        // executor, which rejects the executor's own promise -- one nobody holds -- and the
+        // promise handed back to us never settles at all. So a .catch here never runs for a
+        // missing or stale dotnet.*.js, which is exactly the failure a stale dev server or a
+        // half-updated cache produces. The error surfaces only as an unhandled rejection.
+        window.addEventListener('unhandledrejection', (event) => {
+            const message = String(event.reason?.message ?? event.reason ?? '');
+            if (message.startsWith('Failed to start platform')) reportBootFailure(message);
+        });
 
         const startBlazor = () => {
             try {
-                Blazor.start().catch(reportBootFailure);
+                Blazor.start()
+                    .then(() => { started = true; })
+                    // Kept for the failures that DO reject the returned promise (anything before
+                    // the platform starts, such as a bad configuration).
+                    .catch(reportBootFailure);
             } catch (error) {
+                // Blazor itself never loaded: blazor.webassembly.js missing or blocked.
                 reportBootFailure(error);
             }
         };

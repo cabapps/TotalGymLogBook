@@ -55,7 +55,6 @@ export {
   type RepEvent,
   type RepSource,
 } from './reps/counter.js';
-export { MotionRepSource, RepDetector } from './reps/motion.js';
 export { VoiceRepSource } from './reps/voice.js';
 export { highestSpokenNumber, parseSpokenNumbers } from './reps/numerals.js';
 export { applyUpdate, isUpdateReady, registerServiceWorker } from './updates.js';

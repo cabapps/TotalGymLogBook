@@ -119,9 +119,17 @@ Two things made this survive as long as it did, and both are now closed:
   exactly. Verified in both directions — it fails with `requestIdleCallback is not defined` when
   the old line is restored.
 - **A boot failure had no way to report itself.** A phone has no console, and the shell keeps
-  working, so nothing anywhere said the runtime had died. `index.html` now catches both the
-  synchronous throw and the `Blazor.start()` rejection, and writes the message into
-  `#blazor-root` — which, being slotted, puts it exactly where the coach should have been.
+  working, so nothing anywhere said the runtime had died. `index.html` now catches the
+  synchronous throw, the `Blazor.start()` rejection, and the unhandled
+  `Failed to start platform` rejection, and writes the message into both mount points — which,
+  being slotted, puts it exactly where the coach should have been.
+
+  The third one matters most and was missing at first. When `dotnet.<hash>.js` fails to load
+  (a stale dev server, a half-updated cache), `Blazor.start()` **never settles**: the framework
+  builds its promise as `new Promise(async (resolve, reject) => …)`, the failure throws inside
+  that async executor, and nothing calls `reject`. A `.catch` on the returned promise cannot see
+  it. `driver.mjs` now 404s the runtime and expects the message on both tabs. Verified in both
+  directions: without the listener, the Coach tab is simply blank.
 
 The general lesson is narrower than "test on real devices" and more useful: **a platform check
 that cannot fail on your test platform is not a check.** The suite was thorough and completely

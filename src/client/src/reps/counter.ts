@@ -1,12 +1,12 @@
 /**
  * Rep sources and the counter that merges them. See docs/adr/0006.
  *
- * Lives in TypeScript, not .NET, because the motion source is a 60 Hz stream needing low
- * latency and pre-boot availability. Marshalling 60 samples a second across the interop
- * boundary to save a hundred lines of filter code is the wrong trade (docs/adr/0003).
+ * Lives in TypeScript, not .NET, because a source needs low latency and pre-boot availability
+ * (docs/adr/0003). Voice is the only automatic source today; the accelerometer source it was
+ * built alongside was removed because it could not be calibrated well enough to trust.
  */
 
-/** One rep happened. What the motion source emits: it can see events, not totals. */
+/** One rep happened. For a source that sees events rather than totals (a sensor, say). */
 export interface RepIncrement {
   readonly kind: 'increment';
   readonly sourceId: string;

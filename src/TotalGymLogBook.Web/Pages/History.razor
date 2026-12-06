@@ -245,8 +245,11 @@ else
             if (Catalog.TryGet(set.ExerciseId) is not { CountsAsVolume: true } exercise) continue;
             foreach (var involvement in exercise.Muscles)
             {
+                // One side of a one-limb movement is half a set: see Exercise.SetWeight, and the
+                // ledger, which this has to agree with.
                 perMuscle[involvement.Muscle] =
-                    perMuscle.GetValueOrDefault(involvement.Muscle) + involvement.Fraction;
+                    perMuscle.GetValueOrDefault(involvement.Muscle)
+                    + involvement.Fraction * exercise.SetWeight;
             }
         }
 
@@ -275,8 +278,11 @@ else
             if (Catalog.TryGet(set.ExerciseId) is not { CountsAsVolume: true } exercise) continue;
             foreach (var involvement in exercise.Muscles)
             {
+                // One side of a one-limb movement is half a set: see Exercise.SetWeight, and the
+                // ledger, which this has to agree with.
                 perMuscle[involvement.Muscle] =
-                    perMuscle.GetValueOrDefault(involvement.Muscle) + involvement.Fraction;
+                    perMuscle.GetValueOrDefault(involvement.Muscle)
+                    + involvement.Fraction * exercise.SetWeight;
             }
         }
 

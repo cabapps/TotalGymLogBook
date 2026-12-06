@@ -367,7 +367,8 @@ async function main() {
 
   // ---- Derived tier: Blazor reads what the shell wrote ----
   console.log('\nDerived tier (Blazor reads the logbook):');
-  await showTabOn(page, 'coach');
+  // The next-set recommendation lives on the Workout tab, under the set logger.
+  await showTabOn(page, 'workout');
 
   let blazorOk = true;
   try {
@@ -383,20 +384,36 @@ async function main() {
   // the slot is actually assigned, and the rendered result lands between Finish and the data
   // card. Comparing element positions is the only check that fails when the slot goes missing
   // -- unslotted content still exists in the DOM, it just stops being rendered.
-  const placement = await page.evaluate(() => {
+  //
+  // Two mount points now: the next set under the logger, and the routed views on the Coach tab.
+  const placementOf = (id) => page.evaluate((rootId) => {
     const shell = document.querySelector('tg-app-shell');
-    const root = document.getElementById('blazor-root');
+    const root = document.getElementById(rootId);
+    const logger = shell?.shadowRoot?.getElementById('logger');
+    const list = shell?.shadowRoot?.getElementById('list');
+    const top = root?.getBoundingClientRect().top ?? 0;
 
     return {
       slotted: root?.assignedSlot?.getAttribute('name') ?? null,
       insideShell: shell?.contains(root) ?? false,
       onScreen: (root?.getBoundingClientRect().height ?? 0) > 0,
+      underLogger: !!logger && !!list
+        && top >= logger.getBoundingClientRect().bottom
+        && top <= list.getBoundingClientRect().top,
     };
-  });
+  }, id);
 
+  const nextSet = await placementOf('next-set-root');
+  check('next set is projected into the workout pane',
+    nextSet.insideShell && nextSet.slotted === 'next-set', `slot=${nextSet.slotted}`);
+  check('next set renders under the set logger', nextSet.onScreen && nextSet.underLogger);
+
+  await showTabOn(page, 'coach');
+  const placement = await placementOf('blazor-root');
   check('derived tier is projected into the shell', placement.insideShell && placement.slotted === 'derived',
     `slot=${placement.slotted}`);
   check('coach renders in its own tab', placement.onScreen);
+  await showTabOn(page, 'workout');
 
   const recLoad = await page.locator('#rec-load').innerText().catch(() => '');
   const recWhy = await page.locator('#rec-why').innerText().catch(() => '');
@@ -427,9 +444,7 @@ async function main() {
   check('coach names the selected exercise', /Chest Press/i.test(named), named.trim());
 
   // Option labels carry the required attachment ("Squat (Squat stand)"), so select by value.
-  await showTabOn(page, 'workout');
   await page.selectOption('tg-set-logger #exercise', { value: 'squat' });
-  await showTabOn(page, 'coach');
   await page.waitForFunction(
     () => /squat/i.test(document.getElementById('focus-exercise')?.textContent ?? ''),
     null,
@@ -443,12 +458,11 @@ async function main() {
   check('advises from that exercise history, not another', /squat/i.test(squatState),
     squatState.replace(/\s+/g, ' ').slice(0, 60) + '…');
 
-  await showTabOn(page, 'workout');
   await page.selectOption('tg-set-logger #exercise', { value: 'chest-press' });
-  await showTabOn(page, 'coach');
   await page.waitForSelector('#rec-load', { timeout: 20_000 });
   check('switching back restores the recommendation', true);
 
+  await showTabOn(page, 'coach');
   // Session-level coaching: weekly sets per muscle, the unit the hypertrophy literature uses.
   const weekly = await page.locator('#week-headline').innerText().catch(() => '');
   check('reports weekly volume per muscle', weekly.length > 20, weekly.replace(/\s+/g, ' ').slice(0, 70) + '…');
@@ -492,6 +506,35 @@ async function main() {
   await page.locator('tg-program-panel #pick-1').click();
   const picked = await page.locator('tg-set-logger #exercise').inputValue();
   check('tapping the plan selects that exercise', picked === 'shoulder-press', picked);
+
+  // The row you are on is bold, and only that one: it follows the logger's selection, whether
+  // that came from the plan or from the dropdown.
+  const currentRows = async () => page.locator('tg-program-panel #plan li.current').evaluateAll(
+    (rows) => rows.map((row) => row.dataset.exercise),
+  );
+  const boldAfterTap = await currentRows();
+  check('bolds the exercise you are on', boldAfterTap.length === 1 && boldAfterTap[0] === 'shoulder-press',
+    boldAfterTap.join(', '));
+  const weight = await page.locator('tg-program-panel #pick-1').evaluate((el) => getComputedStyle(el).fontWeight);
+  check('and it is actually bold', Number(weight) >= 700, `font-weight ${weight}`);
+
+  // Following a program, the plan is the picker: the logger shows the movement's name, not a
+  // hundred-item dropdown to wander off with. "Other exercise" is the way off the plan.
+  const dropdownHidden = !(await page.locator('tg-set-logger #exercise').isVisible());
+  const shownName = await page.locator('tg-set-logger #exercise-name').innerText().catch(() => '');
+  check('a program hides the exercise dropdown', dropdownHidden && /shoulder press/i.test(shownName),
+    shownName.trim());
+
+  await page.locator('tg-set-logger #other').click();
+  check('"Other exercise" brings it back', await page.locator('tg-set-logger #exercise').isVisible());
+
+  await page.selectOption('tg-set-logger #exercise', { value: 'chest-press' });
+  const boldAfterSelect = await currentRows();
+  check('the bold row follows the dropdown', boldAfterSelect.length === 1 && boldAfterSelect[0] === 'chest-press',
+    boldAfterSelect.join(', '));
+  await page.locator('tg-program-panel #pick-1').click();
+  check('tapping the plan puts the dropdown away again',
+    !(await page.locator('tg-set-logger #exercise').isVisible()));
 
   await page.locator('tg-set-logger #log').click();
 
@@ -771,8 +814,7 @@ async function main() {
   await safariPage.click('#start');
   await safariPage.waitForSelector('tg-set-logger #log', { timeout: 30_000 });
 
-  // ...and the coach lives behind its own tab, so go there before waiting on it.
-  await safariPage.locator('tg-tab-bar #tab-coach').click();
+  // The next set renders on the Workout tab, which is where onboarding lands.
 
   let safariBlazor = true;
   try {
@@ -788,16 +830,40 @@ async function main() {
   await safariPage.screenshot({ path: join(SHOTS, '08-no-idle-callback.png'), fullPage: true });
   await safariCtx.close();
 
-  // ---- Rep assist: motion counting, end to end ----
+  // ---- A runtime that fails to load says so ----
   //
-  // The detector's arithmetic is covered by unit tests against synthetic waveforms. What only a
-  // browser can check is the chain around it: permission gate, devicemotion listener, counter
-  // guards, the custom event, and the reps field actually moving.
+  // A dev server started before a rebuild serves the old asset list, so dotnet.<hash>.js 404s
+  // and the runtime never starts. The shell keeps working, which is the point, but the coach
+  // just went blank: Blazor.start() never settles on this failure (it is thrown inside an async
+  // Promise executor in the framework), so the .catch that was supposed to report it never ran.
+  console.log('\nRuntime fails to load:');
+  const brokenCtx = await browser.newContext({ viewport: { width: 430, height: 932 } });
+  const broken = await brokenCtx.newPage();
+  await broken.route(/_framework\/dotnet\.[a-z0-9]+\.js$/, (route) => route.fulfill({ status: 404, body: '' }));
+
+  await broken.goto(URL, { waitUntil: 'domcontentloaded' });
+  await broken.waitForSelector('#bw', { timeout: 30_000 });
+  await broken.selectOption('#notches', { label: '14 levels' });
+  await broken.click('#start');
+  await broken.waitForSelector('tg-set-logger #log', { timeout: 30_000 });
+  check('the shell still works without the runtime', true);
+
+  const onWorkout = await broken.locator('#next-set-root .boot-failure')
+    .waitFor({ state: 'visible', timeout: 30_000 }).then(() => true).catch(() => false);
+  check('says the coach could not load, on the Workout tab', onWorkout);
+
+  await showTabOn(broken, 'coach');
+  const onCoach = await broken.locator('#blazor-root .boot-failure').isVisible().catch(() => false);
+  check('and on the Coach tab', onCoach);
+  await broken.screenshot({ path: join(SHOTS, '18-boot-failure.png'), fullPage: true });
+  await brokenCtx.close();
+
+  // ---- Phone-sized context ----
   //
-  // Needs a touch-capable context. Motion assist deliberately hides itself on desktop, where
-  // DeviceMotionEvent is defined but never fires -- offering a mode that silently does nothing
-  // is worse than not offering it.
-  console.log('\nRep assist (motion):');
+  // Touch-capable, because rep assist and the equipment and per-limb flows below are phone
+  // features. The accelerometer ("phone on the board") source was removed -- it could not be
+  // calibrated well enough to trust -- so the only automatic source offered is voice.
+  console.log('\nRep assist (phone):');
   const phoneCtx = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -813,94 +879,10 @@ async function main() {
   await phone.click('#start');
   await phone.waitForSelector('tg-set-logger #log', { timeout: 30_000 });
 
-  const motionButton = phone.locator('tg-rep-assist #mode-motion');
-  const voiceButton = phone.locator('tg-rep-assist #mode-voice');
-  check('offers motion counting on a touch device', (await motionButton.count()) === 1);
-  check('offers voice counting where recognition exists', (await voiceButton.count()) === 1);
-
-  await motionButton.click();
-  const armed = await phone.locator('tg-rep-assist #mode-motion').getAttribute('aria-pressed');
-  check('motion assist arms on tap', armed === 'true');
-
-  // Four reps of a clean glideboard waveform, dispatched in real time. Real time matters: the
-  // plausibility filter is a wall-clock refractory period, so replaying the trace instantly
-  // would be correctly rejected as impossibly fast.
-  const REPS = 4;
-  await phone.evaluate(
-    async ({ cycles, periodMs }) => {
-      const step = 1000 / 60;
-      const total = cycles * periodMs;
-      const startedAt = performance.now();
-
-      await new Promise((resolve) => {
-        const id = setInterval(() => {
-          const t = performance.now() - startedAt;
-          if (t >= total) {
-            clearInterval(id);
-            resolve();
-            return;
-          }
-          const motion = 2.5 * Math.sin((2 * Math.PI * t) / periodMs);
-          window.dispatchEvent(
-            new DeviceMotionEvent('devicemotion', {
-              accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 + motion },
-              interval: step,
-            }),
-          );
-        }, step);
-      });
-    },
-    { cycles: REPS, periodMs: 1600 },
-  );
-
-  const counted = Number(await phone.locator('tg-set-logger #reps').inputValue());
-  check('counts reps from the accelerometer', counted >= REPS - 1 && counted <= REPS, `${counted} reps`);
-
-  const assistStatus = await phone.locator('tg-rep-assist #status').innerText();
-  check('shows the running count', /Counted/.test(assistStatus), assistStatus.trim());
-
-  await phone.screenshot({ path: join(SHOTS, '09-rep-assist.png'), fullPage: true });
-
-  // Rule 3: the stepper stays live while a source runs, so a miscount is always one tap from
-  // being right.
-  await phone.locator('tg-set-logger #plus').click();
-  const corrected = Number(await phone.locator('tg-set-logger #reps').inputValue());
-  check('manual correction still works while counting', corrected === counted + 1, `${corrected} reps`);
-
-  // ...and the counter re-anchors to it, rather than fighting the trainee back down.
-  await phone.evaluate(() => {
-    window.dispatchEvent(
-      new DeviceMotionEvent('devicemotion', {
-        accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 },
-        interval: 16,
-      }),
-    );
-  });
-  const afterCorrection = Number(await phone.locator('tg-set-logger #reps').inputValue());
-  check('correction is not overwritten', afterCorrection === corrected, `${afterCorrection} reps`);
-
-  const rowsBefore = await phone.locator('tg-session-list li').count();
-  await phone.locator('tg-set-logger #log').click();
-  await waitForMoreOn(phone, phone.locator('tg-session-list li'), rowsBefore);
-  const loggedReps = await phone.locator('tg-session-list .reps').first().innerText();
-  check('the counted set logs with the counted reps', loggedReps === String(corrected), loggedReps);
-
-  // Motion stops when the set is logged, exactly like voice. It used to keep running on the
-  // theory that an idle accelerometer costs nothing -- but it does: a phone that keeps counting
-  // while the trainee walks away adds reps to the next set before it starts, and they cannot see
-  // it happening because they are not looking at the phone.
-  const motionStatus = await waitForTextOn(
-    phone,
-    phone.locator('tg-rep-assist #status'),
-    /Stopped counting/,
-  );
-  check('motion stops when the set is logged', /Stopped counting/.test(motionStatus),
-    motionStatus.trim());
-
-  const stopped = await phone.locator('tg-rep-assist #stop').count();
-  check('and the Stop button goes with it', stopped === 0);
-
-  check('no page errors during rep assist', phoneErrors.length === 0, phoneErrors.slice(0, 2).join(' | '));
+  check('no longer offers motion counting', (await phone.locator('tg-rep-assist #mode-motion').count()) === 0);
+  check('offers voice counting where recognition exists',
+    (await phone.locator('tg-rep-assist #mode-voice').count()) === 1);
+  check('no page errors on the phone', phoneErrors.length === 0, phoneErrors.slice(0, 2).join(' | '));
 
   // ---- One limb at a time ----
   //
@@ -943,8 +925,58 @@ async function main() {
 
   // Volume is per side: one set of a single-leg squat is half a set of quads, because the
   // headline figure is what EACH leg got.
-  const perSide = await phone.locator('tg-session-list #session-muscles').innerText();
-  check('one-limb work counts per side, not pooled', perSide.length > 0, perSide.trim());
+  // So one side alone is half a set (under the line's one-set floor), and the second side makes
+  // it one. Pooled counting would say two.
+  await phone.locator('tg-set-logger #plus').click();
+  await phone.locator('tg-set-logger #log').click();
+  const perSide = await waitForTextOn(
+    phone,
+    phone.locator('tg-session-list #session-muscles'),
+    /quadriceps 1(?![.\d])/i,
+  );
+  check('one-limb work counts per side, not pooled', /quadriceps 1(?![.\d])/i.test(perSide), perSide.trim());
+
+  // The same control has to appear when the movement is chosen from the PLAN, which is the only
+  // way to choose one while following a program. It used to appear only on a dropdown change,
+  // so a one-limb movement tapped in the plan showed no side control and its first set went in
+  // against a side the trainee never saw.
+  await phone.locator('tg-program-panel button', { hasText: 'Use Gentle Full Body' }).click();
+  await phone.waitForSelector('tg-program-panel #plan', { timeout: 10_000 });
+  await phone.locator('tg-program-panel #plan button.name', { hasText: 'Toe Press' }).click();
+  check('no side control on a two-limb movement from the plan',
+    (await phone.locator('tg-set-logger .sides').count()) === 0);
+
+  await phone.locator('tg-program-panel #plan button.name', { hasText: 'Hip Abduction' }).click();
+  const sidesFromPlan = await phone.locator('tg-set-logger .sides').isVisible().catch(() => false);
+  check('a one-limb movement picked from the plan asks which side', sidesFromPlan);
+
+  const planSide = await phone.locator('tg-set-logger #side-left').getAttribute('aria-pressed').catch(() => null);
+  check('and starts on the side that is behind', planSide === 'true');
+
+  await phone.locator('tg-set-logger #plus').click();
+  await phone.locator('tg-set-logger #log').click();
+  const planLogged = await waitForTextOn(
+    phone,
+    phone.locator('tg-session-list li', { hasText: 'Hip Abduction' }).first(),
+    /left/i,
+  );
+  check('its first set is logged against that side', /left/i.test(planLogged), planLogged.replace(/\s+/g, ' ').trim());
+
+  // ...and it is half of the planned set, not all of it. A planned set of a one-limb movement is
+  // one per side: the left leg alone used to tick the movement off and move the plan on.
+  const hipRow = phone.locator('tg-program-panel #plan li', { hasText: 'Hip Abduction' });
+  const halfDone = await waitForTextOn(phone, hipRow.locator('.sets'), /^0\.5\//);
+  const tickedOff = await hipRow.evaluate((li) => li.classList.contains('done'));
+  check('one side is half a planned set', /^0\.5\//.test(halfDone) && !tickedOff, halfDone);
+
+  await phone.locator('tg-set-logger #log').click();
+  const bothDone = await waitForTextOn(phone, hipRow.locator('.sets'), /^1\//);
+  check('both sides complete it', /^1\//.test(bothDone), bothDone);
+
+  // Back to freestyle, so the dropdown is there for everything below.
+  await phone.locator('tg-program-panel #change').click();
+  await phone.locator('tg-program-panel #freestyle').click();
+  await phone.locator('tg-set-logger #exercise').waitFor({ state: 'visible', timeout: 10_000 });
 
   await phone.locator('tg-set-logger #exercise').selectOption({ value: 'chest-press' });
 
@@ -1125,13 +1157,31 @@ async function main() {
   const afterWild = Number(await voice.locator('tg-set-logger #reps').inputValue());
   check('ignores a wildly wrong number', afterWild === heard, `${afterWild} reps`);
 
+  const voiceStatusLive = await voice.locator('tg-rep-assist #status').innerText();
+  check('shows the running count', /Counted/.test(voiceStatusLive), voiceStatusLive.trim());
+
+  // docs/adr/0006 rule 3: the stepper stays live while a source runs, so a miscount is always
+  // one tap from being right...
+  await voice.locator('tg-set-logger #plus').click();
+  const corrected = Number(await voice.locator('tg-set-logger #reps').inputValue());
+  check('manual correction still works while counting', corrected === heard + 1, `${corrected} reps`);
+
+  // ...and the counter re-anchors to it, rather than a late "four" dragging the trainee back.
+  await voice.evaluate(() => window.__recognition.say('four'));
+  const afterCorrection = Number(await voice.locator('tg-set-logger #reps').inputValue());
+  check('correction is not overwritten', afterCorrection === corrected, `${afterCorrection} reps`);
+
   await voice.locator('tg-set-logger #log').click();
   await voice.waitForSelector('tg-session-list li', { timeout: 10_000 });
 
+  const loggedReps = await voice.locator('tg-session-list .reps').first().innerText();
+  check('the counted set logs with the counted reps', loggedReps === String(corrected), loggedReps);
+
   check('logging a set releases the microphone',
     await voice.evaluate(() => window.__listening === false));
-  const voiceStatus = await voice.locator('tg-rep-assist #status').innerText();
+  const voiceStatus = await waitForTextOn(voice, voice.locator('tg-rep-assist #status'), /stopped listening/i);
   check('and says so', /stopped listening/i.test(voiceStatus), voiceStatus.trim());
+  check('and the Stop button goes with it', (await voice.locator('tg-rep-assist #stop').count()) === 0);
 
   await voice.screenshot({ path: join(SHOTS, '12-voice.png'), fullPage: true });
   check('no page errors during voice assist', voiceErrors.length === 0, voiceErrors.slice(0, 2).join(' | '));

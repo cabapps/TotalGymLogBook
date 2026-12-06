@@ -236,3 +236,25 @@ training. The counter now holds a Screen Wake Lock while a source is running and
 `visibilitychange`, since the lock is dropped whenever the page is hidden. Best effort: where it is
 unsupported or refused, the counter works exactly as well as it did before, which is to say for as
 long as the screen happens to stay on.
+
+## Amendment — motion counting removed
+
+The accelerometer source ("phone on the board") is gone: `reps/motion.ts`, its unit tests, and
+the Motion button in `<tg-rep-assist>`. In use the calibration never came right. One detector
+had to cope with every position (lying, seated, kneeling), every place the phone could sit on
+the glideboard, and every trainee's cadence and range of motion. Thresholds that stopped it
+counting walking also missed real reps, and the reverse was true too. A counter you have to
+watch and correct is worse than the stepper it was meant to save you from.
+
+What remains:
+
+- **Voice** is the only automatic source. Everything above about it still applies.
+- **`RepCounter` keeps its `increment` path.** It is source-agnostic and tested on its own, and
+  a future sensor (a Bluetooth cadence sensor, say) would emit increments too.
+- **Stored preferences** may still say `'motion'` for some exercises. They are ignored rather
+  than migrated: an unavailable source is never offered and never auto-started.
+- The stopping table above is now one row. Voice stops on a logged set, as before.
+
+The angle calibrator proposed in [0004](0004-domain-model-and-resistance.md) reads
+`DeviceOrientation` once, with the phone lying still on the rail. That is a different problem
+and is not affected by this decision.
