@@ -830,6 +830,34 @@ async function main() {
   await safariPage.screenshot({ path: join(SHOTS, '08-no-idle-callback.png'), fullPage: true });
   await safariCtx.close();
 
+  // ---- A runtime that fails to load says so ----
+  //
+  // A dev server started before a rebuild serves the old asset list, so dotnet.<hash>.js 404s
+  // and the runtime never starts. The shell keeps working, which is the point, but the coach
+  // just went blank: Blazor.start() never settles on this failure (it is thrown inside an async
+  // Promise executor in the framework), so the .catch that was supposed to report it never ran.
+  console.log('\nRuntime fails to load:');
+  const brokenCtx = await browser.newContext({ viewport: { width: 430, height: 932 } });
+  const broken = await brokenCtx.newPage();
+  await broken.route(/_framework\/dotnet\.[a-z0-9]+\.js$/, (route) => route.fulfill({ status: 404, body: '' }));
+
+  await broken.goto(URL, { waitUntil: 'domcontentloaded' });
+  await broken.waitForSelector('#bw', { timeout: 30_000 });
+  await broken.selectOption('#notches', { label: '14 levels' });
+  await broken.click('#start');
+  await broken.waitForSelector('tg-set-logger #log', { timeout: 30_000 });
+  check('the shell still works without the runtime', true);
+
+  const onWorkout = await broken.locator('#next-set-root .boot-failure')
+    .waitFor({ state: 'visible', timeout: 30_000 }).then(() => true).catch(() => false);
+  check('says the coach could not load, on the Workout tab', onWorkout);
+
+  await showTabOn(broken, 'coach');
+  const onCoach = await broken.locator('#blazor-root .boot-failure').isVisible().catch(() => false);
+  check('and on the Coach tab', onCoach);
+  await broken.screenshot({ path: join(SHOTS, '18-boot-failure.png'), fullPage: true });
+  await brokenCtx.close();
+
   // ---- Phone-sized context ----
   //
   // Touch-capable, because rep assist and the equipment and per-limb flows below are phone
