@@ -152,6 +152,8 @@ check_contains "published SW was swapped in"       "$WWWROOT/service-worker.js" 
 # is not rendered, so the coach simply never appears.
 check_contains "Blazor root is slotted"            "$WWWROOT/index.html"        'slot="derived"'
 check_contains "shell exposes the derived slot"    "$WWWROOT/dist/shell.js"     'name="derived"'
+check_contains "next-set root is slotted"          "$WWWROOT/index.html"        'slot="next-set"'
+check_contains "shell exposes the next-set slot"   "$WWWROOT/dist/shell.js"     'name="next-set"'
 
 # The update handshake. Without SKIP_WAITING a new build sits in 'waiting' forever on an
 # installed iOS PWA, because resuming from the app switcher never retires the old client; without

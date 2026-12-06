@@ -194,6 +194,12 @@
               slot (onboarding, resume) it simply is not rendered.
             -->
             <div id="blazor-root" slot="derived"></div>
+
+            <!--
+              The next-set recommendation, a second Blazor root (see Program.cs) slotted into
+              the workout pane directly under the set logger. Same light-DOM rules as above.
+            -->
+            <div id="next-set-root" slot="next-set"></div>
         </tg-app-shell>
     </div>
 

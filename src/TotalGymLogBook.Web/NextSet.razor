@@ -1,0 +1,209 @@
+@using TotalGymLogBook.Domain
+@using TotalGymLogBook.Domain.Training
+@using TotalGymLogBook.Interop
+@implements IDisposable
+@inject ExerciseCatalog Catalog
+@inject Logbook Logbook
+@inject ProgressionEngine Engine
+
+@*
+    "What should this set be?" -- ProgressionEngine, against the exercise the trainee has
+    SELECTED. It follows the dropdown.
+
+    A root component of its own rather than part of the routed Coach page, because it belongs on
+    the Workout tab, directly under the set logger: the answer is wanted at the moment the
+    trainee is about to load the rail, not a tab away from it. It is mounted on #next-set-root,
+    which index.html slots into the shell's workout pane (docs/adr/0011, "Three tabs").
+
+    "What is missing this week?" stays on the Coach tab -- it is a question about the week, not
+    about the next set.
+*@
+
+<section class="tg-next-set">
+    <h2>Your next set</h2>
+
+    @if (!_loaded)
+    {
+        <p class="note">Reading your logbook&hellip;</p>
+    }
+    else
+    {
+        <p class="focus" id="focus-exercise">@_exerciseName</p>
+
+        @if (_recommendation is null)
+        {
+            <p class="note" id="empty-state">
+                No @_exerciseName sets logged yet. Log a few and the coach works out what to do next
+                from your own history &mdash; level, added weight, reps, and how your bodyweight is
+                moving.
+            </p>
+        }
+        else
+        {
+            <div class="rec">
+                <div class="rec-load" id="rec-load">@_recommendation.TargetLb.ToString("0.#")<small>lb</small></div>
+                <div class="rec-setup">
+                    Level @_recommendation.Level
+                    @if (_recommendation.AddedLb > 0)
+                    {
+                        <text> &middot; +@_recommendation.AddedLb.ToString("0.#") lb added</text>
+                    }
+                    &middot; @_recommendation.Sets &times; @_recommendation.TargetReps reps
+                </div>
+                <p class="rec-why" id="rec-why">@_lastTime @_recommendation.Rationale</p>
+            </div>
+        }
+    }
+</section>
+
+<style>
+    /* Slotted into the shell's workout pane, which supplies the 34rem column and side padding.
+       This component is never unmounted, so its style block is never removed with it -- the
+       trap MainLayout describes does not apply here. The heading repeats the derived tier's
+       section-header treatment because this element is not inside .tg-derived. */
+    .tg-next-set { margin: 0 0 .75rem; }
+    .tg-next-set h2 {
+        font-size: var(--text-footnote); font-weight: 400; letter-spacing: .04em;
+        text-transform: uppercase; color: var(--muted);
+        margin: 1.5rem var(--gutter) .4rem;
+    }
+    .tg-next-set .note { color: var(--muted); font-size: var(--text-subhead); line-height: 1.45; }
+    .tg-next-set .focus { margin: 0 var(--gutter) .4rem; font-size: var(--text-footnote); letter-spacing: .04em;
+                          text-transform: uppercase; color: var(--muted); }
+    .tg-next-set .rec {
+        background: var(--surface); border-radius: var(--radius-card);
+        padding: var(--card-pad-y) var(--gutter);
+    }
+    /* The recommended load is the payoff for logging, so it gets the metric treatment: SF
+       Rounded, tabular, the same face the set logger uses for the live figure. */
+    .tg-next-set .rec-load {
+        font-family: var(--font-rounded);
+        font-size: var(--text-metric); font-weight: 700; line-height: 1;
+        letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+    }
+    .tg-next-set .rec-load small { font-size: var(--text-subhead); font-weight: 400; color: var(--muted);
+                                   margin-left: .25rem; }
+    .tg-next-set .rec-setup { margin-top: .45rem; font-size: var(--text-callout); }
+    .tg-next-set .rec-why { margin: .75rem 0 0; font-size: var(--text-footnote); color: var(--muted);
+                            line-height: 1.45; }
+</style>
+
+@code {
+    /// <summary>Where the coach looks when nothing has been logged and nothing is selected.</summary>
+    private const string FallbackExercise = "chest-press";
+
+    private bool _loaded;
+    private string _exerciseName = "";
+    private string _lastTime = "";
+    private Recommendation? _recommendation;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Logbook.Changed += OnLogbookChanged;
+        await LoadAsync();
+    }
+
+    private void OnLogbookChanged() =>
+        // Fired from the JS change bus, so hop back onto the renderer's context. The bus also
+        // carries the exercise selection, which is what makes this follow the dropdown.
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+
+    private async Task LoadAsync()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+
+        var histories = await Logbook.GetHistoriesAsync();
+        var profile = await Logbook.GetRailProfileAsync();
+        var goal = await Logbook.GetGoalAsync();
+        var phase = await Logbook.GetPhaseAsync(today);
+        var trend = await Logbook.GetBodyweightTrendAsync();
+
+        var exerciseId = ChooseExercise(histories);
+        _exerciseName = Catalog.NameOf(exerciseId);
+
+        var history = histories.FirstOrDefault(h => h.ExerciseId == exerciseId)
+                      ?? ExerciseHistory.Empty(exerciseId);
+
+        _recommendation = Recommend(history, profile, goal, phase, trend);
+        _lastTime = DescribeLastTime(history, today);
+
+        _loaded = true;
+    }
+
+    /// <summary>
+    /// What the trainee is about to do. The selector in the set logger already says, which is
+    /// why this needs no program and no guessing -- see src/client/src/focus.ts.
+    ///
+    /// The fallback matters for the moment the selection is not available yet: Blazor can
+    /// finish booting before the shell has rendered the logger.
+    /// </summary>
+    private string ChooseExercise(IReadOnlyList<ExerciseHistory> histories)
+    {
+        var focused = Logbook.GetFocusedExerciseId();
+        if (focused.Length > 0) return focused;
+
+        var mostRecent = histories
+            .Where(h => h.Sets.Count > 0)
+            .OrderByDescending(h => h.Sets.Max(s => s.On))
+            .FirstOrDefault();
+
+        return mostRecent?.ExerciseId ?? FallbackExercise;
+    }
+
+    private Recommendation? Recommend(
+        ExerciseHistory history, RailProfile profile, TrainingGoal goal, Phase phase,
+        BodyweightTrend trend)
+    {
+        if (history.Sets.Count == 0) return null;
+
+        var bodyweight = trend.SmoothedLb ?? 180;
+
+        // The ladder must describe the SAME exercise the sets were logged against. A cable
+        // movement is halved by the pulley, so building a default ladder here would compare
+        // 28.4 lb of chest press against a 61.4 lb direct-press rung and recommend doubling
+        // the load. Both figures come from the frozen snapshot (docs/adr/0004).
+        var last = history.LastSession[0];
+        var ladder = new LoadLadder(
+            profile, bodyweight, EquipmentInventory.None,
+            usesPulley: last.UsesPulley,
+            bodyFraction: last.BodyFraction);
+
+        return Engine.NextSession(history, goal, phase, ladder);
+    }
+
+    /// <summary>
+    /// "Last time you hit 20 reps on squats." The engine's rationale explains the DECISION;
+    /// this supplies the memory it was made from, which is what makes it feel like coaching
+    /// rather than arithmetic.
+    /// </summary>
+    private string DescribeLastTime(ExerciseHistory history, DateOnly today)
+    {
+        var lastSession = history.LastSession;
+        if (lastSession.Count == 0) return "";
+
+        var on = lastSession[0].On;
+        var days = today.DayNumber - on.DayNumber;
+        var top = lastSession.MaxBy(s => s.ComputedLb)!;
+
+        var when = days switch
+        {
+            <= 0 => "Earlier today",
+            1 => "Yesterday",
+            < 7 => $"{days} days ago",
+            < 14 => "Last week",
+            _ => $"{days} days ago",
+        };
+
+        var sets = lastSession.Count == 1
+            ? $"one set of {top.Reps}"
+            : $"{lastSession.Count} sets, best {top.Reps} reps,";
+
+        return $"{when} you did {sets} at {top.ComputedLb:0.#} lb.";
+    }
+
+    public void Dispose() => Logbook.Changed -= OnLogbookChanged;
+}

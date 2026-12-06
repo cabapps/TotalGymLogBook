@@ -367,7 +367,8 @@ async function main() {
 
   // ---- Derived tier: Blazor reads what the shell wrote ----
   console.log('\nDerived tier (Blazor reads the logbook):');
-  await showTabOn(page, 'coach');
+  // The next-set recommendation lives on the Workout tab, under the set logger.
+  await showTabOn(page, 'workout');
 
   let blazorOk = true;
   try {
@@ -383,20 +384,36 @@ async function main() {
   // the slot is actually assigned, and the rendered result lands between Finish and the data
   // card. Comparing element positions is the only check that fails when the slot goes missing
   // -- unslotted content still exists in the DOM, it just stops being rendered.
-  const placement = await page.evaluate(() => {
+  //
+  // Two mount points now: the next set under the logger, and the routed views on the Coach tab.
+  const placementOf = (id) => page.evaluate((rootId) => {
     const shell = document.querySelector('tg-app-shell');
-    const root = document.getElementById('blazor-root');
+    const root = document.getElementById(rootId);
+    const logger = shell?.shadowRoot?.getElementById('logger');
+    const list = shell?.shadowRoot?.getElementById('list');
+    const top = root?.getBoundingClientRect().top ?? 0;
 
     return {
       slotted: root?.assignedSlot?.getAttribute('name') ?? null,
       insideShell: shell?.contains(root) ?? false,
       onScreen: (root?.getBoundingClientRect().height ?? 0) > 0,
+      underLogger: !!logger && !!list
+        && top >= logger.getBoundingClientRect().bottom
+        && top <= list.getBoundingClientRect().top,
     };
-  });
+  }, id);
 
+  const nextSet = await placementOf('next-set-root');
+  check('next set is projected into the workout pane',
+    nextSet.insideShell && nextSet.slotted === 'next-set', `slot=${nextSet.slotted}`);
+  check('next set renders under the set logger', nextSet.onScreen && nextSet.underLogger);
+
+  await showTabOn(page, 'coach');
+  const placement = await placementOf('blazor-root');
   check('derived tier is projected into the shell', placement.insideShell && placement.slotted === 'derived',
     `slot=${placement.slotted}`);
   check('coach renders in its own tab', placement.onScreen);
+  await showTabOn(page, 'workout');
 
   const recLoad = await page.locator('#rec-load').innerText().catch(() => '');
   const recWhy = await page.locator('#rec-why').innerText().catch(() => '');
@@ -427,9 +444,7 @@ async function main() {
   check('coach names the selected exercise', /Chest Press/i.test(named), named.trim());
 
   // Option labels carry the required attachment ("Squat (Squat stand)"), so select by value.
-  await showTabOn(page, 'workout');
   await page.selectOption('tg-set-logger #exercise', { value: 'squat' });
-  await showTabOn(page, 'coach');
   await page.waitForFunction(
     () => /squat/i.test(document.getElementById('focus-exercise')?.textContent ?? ''),
     null,
@@ -443,12 +458,11 @@ async function main() {
   check('advises from that exercise history, not another', /squat/i.test(squatState),
     squatState.replace(/\s+/g, ' ').slice(0, 60) + '…');
 
-  await showTabOn(page, 'workout');
   await page.selectOption('tg-set-logger #exercise', { value: 'chest-press' });
-  await showTabOn(page, 'coach');
   await page.waitForSelector('#rec-load', { timeout: 20_000 });
   check('switching back restores the recommendation', true);
 
+  await showTabOn(page, 'coach');
   // Session-level coaching: weekly sets per muscle, the unit the hypertrophy literature uses.
   const weekly = await page.locator('#week-headline').innerText().catch(() => '');
   check('reports weekly volume per muscle', weekly.length > 20, weekly.replace(/\s+/g, ' ').slice(0, 70) + '…');
@@ -771,8 +785,7 @@ async function main() {
   await safariPage.click('#start');
   await safariPage.waitForSelector('tg-set-logger #log', { timeout: 30_000 });
 
-  // ...and the coach lives behind its own tab, so go there before waiting on it.
-  await safariPage.locator('tg-tab-bar #tab-coach').click();
+  // The next set renders on the Workout tab, which is where onboarding lands.
 
   let safariBlazor = true;
   try {
