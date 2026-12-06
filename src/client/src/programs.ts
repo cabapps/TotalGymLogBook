@@ -110,6 +110,10 @@ export function sessionPosition(program: ProgramRecord, sessionId: string): numb
 
 export interface PlannedProgress {
   readonly planned: PlannedExercise;
+  /**
+   * Planned sets' worth logged today. For a one-limb movement each logged side is half: a
+   * planned set of split squats is one per leg, so the left leg alone is 0.5 of it.
+   */
   readonly logged: number;
   readonly done: boolean;
 }
@@ -120,14 +124,19 @@ export interface PlannedProgress {
  * Counts sets logged TODAY for each planned movement, not sets logged against this session
  * record -- the trainee may have closed the app and come back, which starts a new session
  * record but is obviously the same workout to them.
+ *
+ * `weightOf` is what one logged set is worth against a planned one -- see setWeight. Without it,
+ * logging the left leg of a planned set of split squats ticked the movement off and moved the
+ * plan on before the right leg had been touched.
  */
 export function sessionProgress(
   planned: ProgramSession,
   setsToday: ReadonlyArray<{ exerciseId: string }>,
+  weightOf: (exerciseId: string) => number = () => 1,
 ): PlannedProgress[] {
   const counts = new Map<string, number>();
   for (const set of setsToday) {
-    counts.set(set.exerciseId, (counts.get(set.exerciseId) ?? 0) + 1);
+    counts.set(set.exerciseId, (counts.get(set.exerciseId) ?? 0) + weightOf(set.exerciseId));
   }
 
   return planned.exercises.map((exercise) => {
@@ -241,7 +250,9 @@ export function rampedSets(
 
   const wanted = planned.map((exercise) => ({
     ...exercise,
-    sets: Math.max(1, Math.min(exercise.sets, (best.get(exercise.exerciseId) ?? 0) + 1)),
+    // Floored, because one-limb work arrives in halves: three sides logged is one full planned
+    // set and one still owing, and the plan asks for whole sets.
+    sets: Math.max(1, Math.min(exercise.sets, Math.floor(best.get(exercise.exerciseId) ?? 0) + 1)),
   }));
 
   // AND NO MORE THAN THERE IS TIME FOR.
@@ -300,15 +311,19 @@ export function rampWindow(now: number): { from: string; to: string } {
  * A day rather than a session, for the same reason the tick list counts a day: closing the app
  * mid-workout starts a new session record but is obviously the same workout to the trainee, and
  * a ramp that forgot half of it would stall.
+ *
+ * In planned sets, so one-limb work counts half per side (`weightOf`, see setWeight): a day of
+ * two split squats per leg is two planned sets, not four, and the ramp grows from two.
  */
 export function bestDailySets(
   sets: ReadonlyArray<{ exerciseId: string; on: string }>,
+  weightOf: (exerciseId: string) => number = () => 1,
 ): Map<string, number> {
   const perDay = new Map<string, number>();
 
   for (const set of sets) {
     const key = `${set.on}|${set.exerciseId}`;
-    perDay.set(key, (perDay.get(key) ?? 0) + 1);
+    perDay.set(key, (perDay.get(key) ?? 0) + weightOf(set.exerciseId));
   }
 
   const best = new Map<string, number>();

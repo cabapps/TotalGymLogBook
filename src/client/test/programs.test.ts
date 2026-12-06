@@ -222,6 +222,56 @@ describe('sessionProgress', () => {
   });
 });
 
+describe('one-limb movements against a plan', () => {
+  // A planned set of a one-limb movement is one per side, so each logged side is half of it.
+  const unilateral = new Set(['split-squat']);
+  const weightOf = (id: string) => (unilateral.has(id) ? 0.5 : 1);
+  const legs = {
+    id: 'legs',
+    name: 'Legs',
+    exercises: [
+      { exerciseId: 'split-squat', sets: 1 },
+      { exerciseId: 'squat', sets: 1 },
+    ],
+  };
+
+  it('does not tick the movement off after one side', () => {
+    // The bug: the left leg alone marked split squats 1/1, done, and moved the plan on.
+    const progress = sessionProgress(legs, [{ exerciseId: 'split-squat' }], weightOf);
+
+    expect(progress[0]).toMatchObject({ logged: 0.5, done: false });
+    expect(nextExercise(progress)?.exerciseId).toBe('split-squat');
+  });
+
+  it('ticks it off once both sides are in', () => {
+    const progress = sessionProgress(
+      legs,
+      [{ exerciseId: 'split-squat' }, { exerciseId: 'split-squat' }],
+      weightOf,
+    );
+
+    expect(progress[0]).toMatchObject({ logged: 1, done: true });
+    expect(nextExercise(progress)?.exerciseId).toBe('squat');
+  });
+
+  it('ramps from planned sets, not sides', () => {
+    // Two per leg yesterday is two planned sets, which earns three today -- not five.
+    const history = Array.from({ length: 4 }, () => ({ exerciseId: 'split-squat', on: '2026-03-14' }));
+    const best = bestDailySets(history, weightOf);
+
+    expect(best.get('split-squat')).toBe(2);
+    expect(rampedSets([{ exerciseId: 'split-squat', sets: 5 }], best)[0]!.sets).toBe(3);
+  });
+
+  it('asks for whole sets when a side was left over', () => {
+    // Three sides is one full planned set and one owing; the plan grows from one, to two.
+    const history = Array.from({ length: 3 }, () => ({ exerciseId: 'split-squat', on: '2026-03-14' }));
+
+    expect(rampedSets([{ exerciseId: 'split-squat', sets: 5 }], bestDailySets(history, weightOf))[0]!.sets)
+      .toBe(2);
+  });
+});
+
 describe('sessionPosition', () => {
   it('is one-based for display', () => {
     expect(sessionPosition(program(['a', 'b', 'c']), 'b')).toBe(2);

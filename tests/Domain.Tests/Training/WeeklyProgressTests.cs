@@ -31,6 +31,14 @@ public class WeeklyProgressTests
         Muscles = [MuscleInvolvement.Primary(MuscleGroup.Quadriceps)]
     };
 
+    private static readonly Exercise SplitSquat = new()
+    {
+        Id = "split-squat",
+        Name = "Split Squat",
+        Unilateral = true,
+        Muscles = [MuscleInvolvement.Primary(MuscleGroup.Quadriceps)]
+    };
+
     private static readonly Exercise Stretch = new()
     {
         Id = "lat-stretch",
@@ -43,6 +51,7 @@ public class WeeklyProgressTests
     {
         [ChestPress.Id] = ChestPress,
         [Squat.Id] = Squat,
+        [SplitSquat.Id] = SplitSquat,
         [Stretch.Id] = Stretch,
     };
 
@@ -247,6 +256,25 @@ public class WeeklyProgressTests
         Assert.Equal(1.0, push.Fraction);
         Assert.True(pull.Short);
         Assert.Equal(0.5, pull.Fraction);
+    }
+
+    [Fact]
+    public void A_planned_one_limb_set_is_two_sets_on_the_board()
+    {
+        // Logged sessions count every set on the board, and a planned set of split squats is one
+        // per leg. Counting the plan once read three a leg, all done, as "6 of 3".
+        var program = new TrainingProgram("p", "Test",
+            [new ProgramSession("legs", "Legs", [new PlannedExercise("split-squat", 3)])]);
+
+        var halfway = WeeklyProgressReport.AgainstProgram(
+            program, [new LoggedSession("legs", Today.AddDays(-1), 3)], Catalog, Today);
+        var done = WeeklyProgressReport.AgainstProgram(
+            program, [new LoggedSession("legs", Today.AddDays(-1), 6)], Catalog, Today);
+
+        Assert.Equal(6, halfway.Bars.Single().Target);
+        Assert.Equal(0.5, halfway.Bars.Single().Fraction);
+        Assert.Equal(1.0, done.Bars.Single().Fraction);
+        Assert.False(done.Bars.Single().Short);
     }
 
     [Fact]

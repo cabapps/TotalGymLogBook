@@ -934,6 +934,17 @@ async function main() {
   );
   check('its first set is logged against that side', /left/i.test(planLogged), planLogged.replace(/\s+/g, ' ').trim());
 
+  // ...and it is half of the planned set, not all of it. A planned set of a one-limb movement is
+  // one per side: the left leg alone used to tick the movement off and move the plan on.
+  const hipRow = phone.locator('tg-program-panel #plan li', { hasText: 'Hip Abduction' });
+  const halfDone = await waitForTextOn(phone, hipRow.locator('.sets'), /^0\.5\//);
+  const tickedOff = await hipRow.evaluate((li) => li.classList.contains('done'));
+  check('one side is half a planned set', /^0\.5\//.test(halfDone) && !tickedOff, halfDone);
+
+  await phone.locator('tg-set-logger #log').click();
+  const bothDone = await waitForTextOn(phone, hipRow.locator('.sets'), /^1\//);
+  check('both sides complete it', /^1\//.test(bothDone), bothDone);
+
   // Back to freestyle, so the dropdown is there for everything below.
   await phone.locator('tg-program-panel #change').click();
   await phone.locator('tg-program-panel #freestyle').click();

@@ -328,9 +328,14 @@ public static class WeeklyProgressReport
     {
         // Counts only what a set of counts as work. A session of stretches plans zero sets, and
         // a bar with a zero target would otherwise read as permanently complete.
+        //
+        // In sets on the BOARD, because that is what the logged side of this bar counts: a planned
+        // set of a one-limb movement is one per side, two sets logged. Counted once here, three
+        // split squats a leg read as "6 of 3".
         return session.Exercises
-            .Where(e => catalog?.TryGet(e.ExerciseId) is not { CountsAsVolume: false })
-            .Sum(e => e.Sets);
+            .Select(e => (Planned: e, Exercise: catalog?.TryGet(e.ExerciseId)))
+            .Where(p => p.Exercise is not { CountsAsVolume: false })
+            .Sum(p => p.Planned.Sets * (p.Exercise is { Unilateral: true } ? 2 : 1));
     }
 
     private static string Headline(double done, double planned, int offPlan)

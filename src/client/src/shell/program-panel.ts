@@ -26,6 +26,7 @@ import {
   rampedSets,
   sessionPosition,
   sessionProgress,
+  setWeight,
   type PlannedProgress,
 } from '../programs.js';
 import {
@@ -43,6 +44,11 @@ import { toIsoDate } from '../db/schema.js';
 import { getFocus, onFocusChange } from '../focus.js';
 
 import { ios } from './theme.js';
+
+/** "1.5" for a planned set with one side still owing; whole numbers stay whole. */
+function formatSets(sets: number): string {
+  return Number.isInteger(sets) ? String(sets) : sets.toFixed(1);
+}
 
 const styles = new CSSStyleSheet();
 styles.replaceSync(`
@@ -224,6 +230,14 @@ export class ProgramPanel extends HTMLElement {
       // been doing -- the template's numbers are the ceiling, not the opening ask. The window
       // stops YESTERDAY, so working through today's plan cannot change today's plan; see
       // rampWindow.
+      // What one logged set is worth against a planned one: half, for a single side of a
+      // one-limb movement. Shared by the tick list and the ramp so they cannot disagree.
+      const catalog = this.#catalog!;
+      const weightOf = (exerciseId: string) => {
+        const exercise = catalog.tryGet(exerciseId);
+        return exercise ? setWeight(exercise) : 1;
+      };
+
       const window = rampWindow(Date.now());
       const history = await db.getSetsBetween(window.from, window.to);
 
@@ -237,11 +251,11 @@ export class ProgramPanel extends HTMLElement {
       this.#levels = observedLevels(history, this.#levelCount);
 
       this.#plan = this.#session
-        ? rampedSets(this.#session.exercises, bestDailySets(history), this.#room)
+        ? rampedSets(this.#session.exercises, bestDailySets(history, weightOf), this.#room, this.#catalog)
         : [];
 
       this.#progress = this.#session
-        ? sessionProgress({ ...this.#session, exercises: this.#plan }, sets)
+        ? sessionProgress({ ...this.#session, exercises: this.#plan }, sets, weightOf)
         : [];
     } else {
       this.#session = undefined;
@@ -396,7 +410,7 @@ export class ProgramPanel extends HTMLElement {
           data-exercise="${item.planned.exerciseId}">
         <span class="tick">${item.done ? '&check;' : paired ? '&#8645;' : '&middot;'}</span>
         <button class="name" id="pick-${index}">${name}</button>
-        <span class="sets">${item.logged}/${item.planned.sets}</span>
+        <span class="sets">${formatSets(item.logged)}/${item.planned.sets}</span>
         ${exercise ? '' : '<span class="missing">not in your list</span>'}
       </li>
       ${paired ? '<li class="pairnote">alternate these two — rest once per round</li>' : ''}
