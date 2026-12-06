@@ -518,11 +518,23 @@ async function main() {
   const weight = await page.locator('tg-program-panel #pick-1').evaluate((el) => getComputedStyle(el).fontWeight);
   check('and it is actually bold', Number(weight) >= 700, `font-weight ${weight}`);
 
+  // Following a program, the plan is the picker: the logger shows the movement's name, not a
+  // hundred-item dropdown to wander off with. "Other exercise" is the way off the plan.
+  const dropdownHidden = !(await page.locator('tg-set-logger #exercise').isVisible());
+  const shownName = await page.locator('tg-set-logger #exercise-name').innerText().catch(() => '');
+  check('a program hides the exercise dropdown', dropdownHidden && /shoulder press/i.test(shownName),
+    shownName.trim());
+
+  await page.locator('tg-set-logger #other').click();
+  check('"Other exercise" brings it back', await page.locator('tg-set-logger #exercise').isVisible());
+
   await page.selectOption('tg-set-logger #exercise', { value: 'chest-press' });
   const boldAfterSelect = await currentRows();
   check('the bold row follows the dropdown', boldAfterSelect.length === 1 && boldAfterSelect[0] === 'chest-press',
     boldAfterSelect.join(', '));
   await page.locator('tg-program-panel #pick-1').click();
+  check('tapping the plan puts the dropdown away again',
+    !(await page.locator('tg-set-logger #exercise').isVisible()));
 
   await page.locator('tg-set-logger #log').click();
 

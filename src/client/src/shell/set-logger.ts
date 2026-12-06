@@ -71,6 +71,19 @@ styles.replaceSync(`
   }
   .sides .tally { color: var(--muted); font-weight: 400; }
 
+  /*
+    Following a program, the plan above is the picker: tapping a row selects the movement, so a
+    second, hundred-item dropdown here is just a way to wander off the plan by accident. The
+    movement's name stands in for it, with a quiet way out for the day you do want something else.
+  */
+  .picked { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+  .picked h3 { font-size: var(--text-title3); }
+  .picked button {
+    flex: none; min-height: 2rem; padding: 0; border: 0; background: none;
+    color: var(--accent); font-size: var(--text-subhead);
+  }
+  [hidden] { display: none !important; }
+
   .log { margin-top: 1.1rem; }
   .row { display: flex; gap: .75rem; }
   .row > * { flex: 1; }
@@ -183,6 +196,10 @@ export class SetLogger extends HTMLElement {
   // and correct, and the failure is silent: a set logged at 10 reps they did not do reads as
   // real data forever. Zero is obviously not a rep count, so it gets fixed before Log set.
   #state: UiState = { exerciseId: '', level: 8, reps: 0, vestLb: 0, barLb: 0, side: 'left' };
+  /** A program is active, so the plan picks the movement and the dropdown steps aside. */
+  #followingProgram = false;
+  /** The trainee asked for the dropdown anyway -- something that is not on today's plan. */
+  #offPlan = false;
 
   constructor() {
     super();
@@ -247,6 +264,10 @@ export class SetLogger extends HTMLElement {
 
     this.#state.exerciseId = exerciseId;
 
+    // Picking from the plan is coming back to the plan.
+    this.#offPlan = false;
+    this.#applyPickerMode();
+
     const select = this.#root.getElementById('exercise') as HTMLSelectElement | null;
     if (select && select.querySelector(`option[value="${exerciseId}"]`)) {
       select.value = exerciseId;
@@ -256,6 +277,28 @@ export class SetLogger extends HTMLElement {
     }
 
     void this.#assist.setExercise(exerciseId);
+  }
+
+  /**
+   * Whether a program is choosing the movements.
+   *
+   * Applied in place rather than by re-rendering: a re-render rebuilds <tg-rep-assist>, which
+   * would drop a count in progress, and the program can change while the trainee is mid-set.
+   */
+  setFollowingProgram(following: boolean): void {
+    if (following === this.#followingProgram) return;
+    this.#followingProgram = following;
+    this.#offPlan = false;
+    this.#applyPickerMode();
+  }
+
+  /** Dropdown when freestyling or off plan; otherwise the movement's name, chosen by the plan. */
+  #applyPickerMode(): void {
+    const named = this.#followingProgram && !this.#offPlan;
+    const picked = this.#root.getElementById('picked');
+    const choose = this.#root.getElementById('choose');
+    if (picked) picked.hidden = !named;
+    if (choose) choose.hidden = named;
   }
 
   /**
@@ -424,22 +467,28 @@ export class SetLogger extends HTMLElement {
 
     this.#root.innerHTML = `
       <div class="card">
-        <label for="exercise">Exercise</label>
-        <select id="exercise">
-          ${[...this.#pickable()]
-            .map(
-              ([category, exercises]) => `
-                <optgroup label="${category}">
-                  ${exercises
-                    .map(
-                      (e) =>
-                        `<option value="${e.id}"${e.id === s.exerciseId ? ' selected' : ''}>${e.name}</option>`,
-                    )
-                    .join('')}
-                </optgroup>`,
-            )
-            .join('')}
-        </select>
+        <div class="picked" id="picked" hidden>
+          <h3 id="exercise-name"></h3>
+          <button id="other">Other exercise</button>
+        </div>
+        <div id="choose">
+          <label for="exercise">Exercise</label>
+          <select id="exercise">
+            ${[...this.#pickable()]
+              .map(
+                ([category, exercises]) => `
+                  <optgroup label="${category}">
+                    ${exercises
+                      .map(
+                        (e) =>
+                          `<option value="${e.id}"${e.id === s.exerciseId ? ' selected' : ''}>${e.name}</option>`,
+                      )
+                      .join('')}
+                  </optgroup>`,
+              )
+              .join('')}
+          </select>
+        </div>
         <p class="setup" id="setup"></p>
         <p class="cue" id="cue"></p>
 
@@ -482,6 +531,19 @@ export class SetLogger extends HTMLElement {
       this.#update();
     });
 
+    on('other', 'click', () => {
+      this.#offPlan = true;
+      this.#applyPickerMode();
+      // Straight into the list: the trainee tapped this because they want to choose.
+      const select = this.#root.getElementById('exercise') as HTMLSelectElement;
+      select.focus();
+      try {
+        (select as HTMLSelectElement & { showPicker?: () => void }).showPicker?.();
+      } catch {
+        // Unsupported for selects on this browser, or refused. Focus alone is enough.
+      }
+    });
+
     on('level', 'input', () => {
       s.level = Number((this.#root.getElementById('level') as HTMLInputElement).value);
       this.#update();
@@ -520,6 +582,7 @@ export class SetLogger extends HTMLElement {
     });
     void this.#assist.setExercise(s.exerciseId);
 
+    this.#applyPickerMode();
     this.#update();
   }
 
@@ -546,6 +609,7 @@ export class SetLogger extends HTMLElement {
 
     this.#root.getElementById('load')!.textContent = lb.toFixed(1);
     this.#root.getElementById('levelText')!.textContent = String(this.#state.level);
+    this.#root.getElementById('exercise-name')!.textContent = e.name;
 
     // An iOS slider is tinted behind the thumb and gray ahead of it. CSS cannot know where the
     // thumb is, so the value is handed to it as a percentage.

@@ -601,7 +601,13 @@ export class AppShell extends HTMLElement {
       levelCount: this.#profile!.levelCount,
     });
 
-    // Tapping a planned movement selects it. The plan drives the picker; it never replaces it.
+    // Following a program, the plan IS the picker and the logger's dropdown steps aside; it
+    // comes back for freestyle, and behind "Other exercise" for a day off the plan.
+    program.addEventListener('program-state', (event) => {
+      logger.setFollowingProgram((event as CustomEvent<{ following: boolean }>).detail.following);
+    });
+
+    // Tapping a planned movement selects it.
     program.addEventListener('plan-exercise-picked', (event) => {
       const { exerciseId } = (event as CustomEvent<{ exerciseId: string }>).detail;
       logger.selectExercise(exerciseId);

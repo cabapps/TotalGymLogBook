@@ -9,7 +9,9 @@
  * Blazor.
  *
  * Nothing here is compulsory. The plan is a suggestion with a tick list; the trainee can log
- * whatever they want and the picker never stops offering the full catalog.
+ * whatever they want. While a program is active the rows here are the picker and the logger's
+ * dropdown steps aside, but it is one tap away ("Other exercise") and still offers the full
+ * catalog.
  */
 
 import * as db from '../db/repository.js';
@@ -248,6 +250,17 @@ export class ProgramPanel extends HTMLElement {
     }
 
     this.#render();
+
+    // Whether the plan is choosing the movements, for the set logger: following a program, its
+    // exercise dropdown steps aside in favour of the rows above. Sent on every refresh rather
+    // than only on change, so a listener attached late still hears the current answer.
+    this.dispatchEvent(
+      new CustomEvent('program-state', {
+        bubbles: true,
+        composed: true,
+        detail: { following: this.#program !== undefined },
+      }),
+    );
   }
 
   #render(): void {
